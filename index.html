@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smart Library Assistant with SQL Integration</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/alasql@4.2.2/dist/alasql.min.js"></script>
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        indigo: {
+                            50: '#eef2ff',
+                            100: '#e0e7ff',
+                            600: '#4f46e5',
+                            700: '#4338ca',
+                            800: '#3730a3',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Toast Notification */
+        #toast-container {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            z-index: 9999;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .toast {
+            min-width: 300px;
+            background: white;
+            border-left: 4px solid;
+            padding: 16px;
+            border-radius: 4px;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            animation: slideIn 0.3s ease-out;
+            transition: all 0.3s ease;
+        }
+        .toast.success { border-color: #10B981; }
+        .toast.error { border-color: #EF4444; }
+        .toast.info { border-color: #3B82F6; }
+        
+        .toast.hiding {
+            opacity: 0;
+            transform: translateX(100%);
+        }
+
+        @keyframes slideIn {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        body {
+            background-color: #f3f4f6;
+            background-image: radial-gradient(#e5e7eb 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        /* Custom scrollbar for query results */
+        .sql-results::-webkit-scrollbar {
+            height: 8px;
+            width: 8px;
+        }
+        .sql-results::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+        .sql-results::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 4px;
+        }
+        .sql-results::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="text-gray-800 min-h-screen flex flex-col">
+
+    <div id="toast-container"></div>
+
+    <!-- Auth View -->
+    <div id="auth-view" class="flex-grow flex items-center justify-center p-4">
+        <div class="glass-panel w-full max-w-md p-8 rounded-2xl shadow-2xl relative overflow-hidden">
+            <div class="absolute top-0 left-0 w-full h-2 bg-gradient-to-r from-indigo-500 to-purple-600"></div>
+            <div class="text-center mb-8">
+                <i class="fas fa-book-reader text-5xl text-indigo-600 mb-4"></i>
+                <h1 class="text-2xl font-bold text-gray-800">LibSQL Assistant</h1>
+                <p class="text-gray-500 text-sm">Sign in to access the library database</p>
+            </div>
+            
+            <form id="auth-form" onsubmit="handleAuth(event)" class="space-y-6">
+                <div id="signup-fields" class="hidden space-y-6">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Full Name</label>
+                        <div class="relative">
+                            <i class="fas fa-user absolute left-3 top-3.5 text-gray-400"></i>
+                            <input type="text" id="auth-name" 
+                                class="w-full pl-10 pr-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition">
+                        </div>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-1">Register Number</label>
+                        <div class="relative">
+                            <i class="fas fa-id-card absolute left-3 top-3.5 text-gray-400"></i>
+                            <input type="text" id="auth-regno" 
+                                class="w-full pl-10 pr-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition">
+                        </div>
+                    </div>
+                </div>
+
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Email Address</label>
+                    <div class="relative">
+                        <i class="fas fa-envelope absolute left-3 top-3.5 text-gray-400"></i>
+                        <input type="email" id="email" required 
+                            class="w-full pl-10 pr-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition">
+                    </div>
+                </div>
+                
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">Password</label>
+                    <div class="relative">
+                        <i class="fas fa-lock absolute left-3 top-3.5 text-gray-400"></i>
+                        <input type="password" id="password" required 
+                            class="w-full pl-10 pr-4 py-3 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-500 focus:outline-none transition">
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-between text-sm">
+                    <label class="flex items-center">
+                        <input type="checkbox" class="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500">
+                        <span class="ml-2 text-gray-600">Remember me</span>
+                    </label>
+                    <a href="#" class="text-indigo-600 hover:text-indigo-500">Forgot password?</a>
+                </div>
+
+                <button type="submit" id="submit-btn"
+                    class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-lg shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5">
+                    Sign In
+                </button>
+            </form>
+
+            <div class="mt-6 text-center text-sm text-gray-600">
+                <span id="auth-switch-text">Don't have an account?</span>
+                <button onclick="toggleAuthMode()" class="text-indigo-600 font-bold hover:underline ml-1" id="auth-switch-btn">Sign Up</button>
+            </div>
+            
+            <div id="auth-error" class="mt-4 text-center text-red-500 text-sm hidden bg-red-50 p-2 rounded border border-red-200"></div>
+        </div>
+    </div>
+
+    <!-- Main App (Hidden Initially) -->
+    <div id="main-app" class="hidden flex-grow flex flex-col w-full">
+    <!-- Navigation -->
+    <nav class="bg-indigo-700 text-white shadow-lg sticky top-0 z-50">
+        <div class="container mx-auto px-4 py-3 flex justify-between items-center">
+            <div class="flex items-center space-x-3">
+                <i class="fas fa-book-reader text-2xl"></i>
+                <span class="text-xl font-bold tracking-wide">LibSQL Assistant</span>
+            </div>
+            <div class="space-x-4">
+                <button onclick="switchTab('library')" id="nav-library" class="px-3 py-2 rounded-md bg-indigo-800 hover:bg-indigo-600 transition font-medium border border-indigo-500">
+                    <i class="fas fa-th-large mr-2"></i>Library View
+                </button>
+                <button onclick="switchTab('sql')" id="nav-sql" class="px-3 py-2 rounded-md hover:bg-indigo-600 transition font-medium">
+                    <i class="fas fa-database mr-2"></i>SQL Console
+                </button>
+                <button onclick="handleLogout()" class="px-3 py-2 rounded-md hover:bg-red-600 bg-red-700 transition font-medium text-sm ml-4 border border-red-500 shadow-sm">
+                    <i class="fas fa-sign-out-alt mr-2"></i>Logout
+                </button>
+            </div>
+        </div>
+    </nav>
+
+    <!-- Main Content -->
+    <main class="container mx-auto px-4 py-8 flex-grow">
+        
+        <!-- Library View -->
+        <div id="library-view" class="space-y-6">
+            
+            <!-- Search & Stats -->
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-6">
+                <div class="md:col-span-3 glass-panel rounded-xl shadow-sm p-6">
+                    <div class="flex flex-col md:flex-row gap-4">
+                        <div class="relative flex-grow">
+                            <i class="fas fa-search absolute left-3 top-3.5 text-gray-400"></i>
+                            <input type="text" id="search-input" placeholder="Search by title, author, or genre..." 
+                                class="w-full pl-10 pr-4 py-3 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition shadow-sm">
+                        </div>
+                        <select id="genre-filter" class="md:w-48 py-3 px-4 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 bg-white shadow-sm">
+                            <option value="">All Genres</option>
+                            <!-- Populated by JS -->
+                        </select>
+                    </div>
+                </div>
+                
+                <div class="glass-panel rounded-xl shadow-sm p-6 flex flex-col justify-center items-center text-center bg-white">
+                    <h3 class="text-sm font-semibold text-gray-500 uppercase tracking-wider">Total Books</h3>
+                    <p class="text-4xl font-bold text-indigo-600 mt-2" id="total-books-count">0</p>
+                </div>
+            </div>
+
+            <!-- Books Grid -->
+            <div id="books-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+                <!-- Books injected here -->
+            </div>
+        </div>
+
+        <!-- SQL Console View -->
+        <div id="sql-view" class="hidden space-y-6">
+            <div class="bg-white rounded-xl shadow-md overflow-hidden border border-gray-200">
+                <div class="bg-gray-800 text-gray-200 px-6 py-4 flex justify-between items-center border-b border-gray-700">
+                    <h2 class="font-mono text-lg"><i class="fas fa-terminal mr-2 text-green-400"></i>SQL Query Editor</h2>
+                    <div class="flex items-center space-x-3">
+                        <button onclick="resetDatabase()" class="text-xs bg-red-900 hover:bg-red-800 text-red-100 px-2 py-1 rounded border border-red-700 transition">
+                            <i class="fas fa-undo mr-1"></i>Reset DB
+                        </button>
+                        <div class="text-xs text-gray-400">Database: In-Memory (AlaSQL)</div>
+                    </div>
+                </div>
+                
+                <div class="p-6">
+                    <div class="mb-4">
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Schema Information</label>
+                        <div class="flex gap-2 flex-wrap text-xs font-mono">
+                            <span class="bg-blue-100 text-blue-800 px-2 py-1 rounded border border-blue-200">
+                                books (id, title, author, genre, year, status, rating)
+                            </span>
+                            <span class="bg-purple-100 text-purple-800 px-2 py-1 rounded border border-purple-200">
+                                loans (id, book_id, user_name, due_date)
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="relative">
+                        <textarea id="sql-query" rows="5" 
+                            class="w-full bg-gray-900 text-green-400 font-mono p-4 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500 shadow-inner text-sm"
+                            spellcheck="false">SELECT * FROM books WHERE status = 'Available'</textarea>
+                        <div class="absolute bottom-3 right-3 space-x-2">
+                            <button onclick="runQuery()" class="bg-green-600 hover:bg-green-700 text-white px-4 py-1.5 rounded text-sm font-medium transition shadow-md">
+                                <i class="fas fa-play mr-1"></i> Run
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="mt-2 flex gap-2">
+                        <button onclick="setQuery('SELECT * FROM books')" class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-1 rounded">All Books</button>
+                        <button onclick="setQuery('SELECT author, COUNT(*) as count FROM books GROUP BY author')" class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-1 rounded">Books per Author</button>
+                        <button onclick="setQuery('SELECT * FROM books WHERE rating > 4.5')" class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-1 rounded">Top Rated</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Results Area -->
+            <div id="query-results-container" class="hidden bg-white rounded-xl shadow-md overflow-hidden border border-gray-200">
+                <div class="bg-gray-50 px-6 py-3 border-b border-gray-200 flex justify-between items-center">
+                    <h3 class="font-semibold text-gray-700">Query Results</h3>
+                    <span id="result-count" class="text-xs font-medium bg-gray-200 text-gray-600 px-2 py-1 rounded-full">0 rows</span>
+                </div>
+                <div class="overflow-x-auto sql-results max-h-96">
+                    <table class="min-w-full divide-y divide-gray-200" id="results-table">
+                        <thead class="bg-gray-50" id="results-head">
+                            <!-- Headers -->
+                        </thead>
+                        <tbody class="bg-white divide-y divide-gray-200" id="results-body">
+                            <!-- Rows -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            
+            <div id="query-error" class="hidden bg-red-50 border-l-4 border-red-500 p-4 rounded-md shadow-sm">
+                <div class="flex">
+                    <div class="flex-shrink-0">
+                        <i class="fas fa-exclamation-circle text-red-500"></i>
+                    </div>
+                    <div class="ml-3">
+                        <p class="text-sm text-red-700 font-mono" id="error-message"></p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-gray-200 mt-auto">
+        <div class="container mx-auto px-4 py-6 text-center text-gray-500 text-sm">
+            <p>Smart Library Assistant &copy; 2023. Powered by AlaSQL.</p>
+        </div>
+    </footer>
+    </div> <!-- End Main App -->
+
+    <!-- Initial Data & Logic -->
+    <script>
+        // Firebase Configuration
+        const firebaseConfig = {
+            apiKey: "AIzaSyDi6X8-I7SELPACnELDQOx41T_wTC1SR8Q",
+            authDomain: "saveetha-book.firebaseapp.com",
+            projectId: "saveetha-book",
+            storageBucket: "saveetha-book.firebasestorage.app",
+            messagingSenderId: "134993996570",
+            appId: "1:134993996570:web:1a4ec72fba085d589e1aa3",
+            measurementId: "G-H1TYHYRNQN"
+        };
+
+        // Initialize Firebase
+        firebase.initializeApp(firebaseConfig);
+        const auth = firebase.auth();
+        const db = firebase.firestore();
+
+        // Auth State Management
+        let isLoginMode = true;
+
+        auth.onAuthStateChanged((user) => {
+            const authView = document.getElementById('auth-view');
+            const mainApp = document.getElementById('main-app');
+            
+            if (user) {
+                // User is signed in
+                authView.classList.add('hidden');
+                mainApp.classList.remove('hidden');
+                showToast(`Welcome back, ${user.email}`, 'info');
+                initDB();
+                renderLibrary();
+                populateGenres();
+            } else {
+                // User is signed out
+                authView.classList.remove('hidden');
+                mainApp.classList.add('hidden');
+            }
+        });
+
+        function toggleAuthMode() {
+            isLoginMode = !isLoginMode;
+            const title = document.querySelector('#auth-view h1');
+            const subtitle = document.querySelector('#auth-view p');
+            const btn = document.getElementById('submit-btn');
+            const switchText = document.getElementById('auth-switch-text');
+            const switchBtn = document.getElementById('auth-switch-btn');
+            const errorDiv = document.getElementById('auth-error');
+            const signupFields = document.getElementById('signup-fields');
+            const nameInput = document.getElementById('auth-name');
+            const regInput = document.getElementById('auth-regno');
+
+            errorDiv.classList.add('hidden');
+
+            if (isLoginMode) {
+                title.textContent = 'LibSQL Assistant';
+                subtitle.textContent = 'Sign in to access the library database';
+                btn.textContent = 'Sign In';
+                switchText.textContent = "Don't have an account?";
+                switchBtn.textContent = 'Sign Up';
+                signupFields.classList.add('hidden');
+                nameInput.required = false;
+                regInput.required = false;
+            } else {
+                title.textContent = 'Create Account';
+                subtitle.textContent = 'Join the smart library community';
+                btn.textContent = 'Sign Up';
+                switchText.textContent = "Already have an account?";
+                switchBtn.textContent = 'Sign In';
+                signupFields.classList.remove('hidden');
+                nameInput.required = true;
+                regInput.required = true;
+            }
+        }
+
+        async function handleAuth(event) {
+            event.preventDefault();
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+            const name = document.getElementById('auth-name').value;
+            const regno = document.getElementById('auth-regno').value;
+            const btn = document.getElementById('submit-btn');
+            const errorDiv = document.getElementById('auth-error');
+
+            // Simple validation
+            if (password.length < 6) {
+                errorDiv.textContent = "Password must be at least 6 characters";
+                errorDiv.classList.remove('hidden');
+                return;
+            }
+
+            btn.disabled = true;
+            btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-2"></i> Processing...';
+            errorDiv.classList.add('hidden');
+
+            try {
+                if (isLoginMode) {
+                    await auth.signInWithEmailAndPassword(email, password);
+                } else {
+                    const userCredential = await auth.createUserWithEmailAndPassword(email, password);
+                    
+                    // Store additional user info in Firestore
+                    await db.collection('users').doc(userCredential.user.uid).set({
+                        name: name,
+                        regno: regno,
+                        email: email,
+                        role: 'student',
+                        createdAt: firebase.firestore.FieldValue.serverTimestamp()
+                    });
+                    
+                    // Update profile display name
+                    await userCredential.user.updateProfile({
+                        displayName: name
+                    });
+                }
+                // onAuthStateChanged will handle the redirect
+            } catch (error) {
+                console.error(error);
+                let msg = error.message;
+                if (error.code === 'auth/wrong-password') msg = 'Incorrect password.';
+                if (error.code === 'auth/user-not-found') msg = 'No user found with this email.';
+                if (error.code === 'auth/email-already-in-use') msg = 'Email is already registered.';
+                
+                errorDiv.textContent = msg;
+                errorDiv.classList.remove('hidden');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = isLoginMode ? 'Sign In' : 'Sign Up';
+            }
+        }
+
+        function handleLogout() {
+            if(confirm("Are you sure you want to logout?")) {
+                auth.signOut().then(() => {
+                    showToast('Logged out successfully', 'info');
+                }).catch((error) => {
+                    showToast('Error logging out', 'error');
+                });
+            }
+        }
+
+        // Database Initialization
+        function initDB() {
+            try {
+                alasql("DROP TABLE IF EXISTS books");
+                alasql("DROP TABLE IF EXISTS loans");
+                
+                alasql("CREATE TABLE books (id INT AUTO_INCREMENT, title STRING, author STRING, genre STRING, year INT, status STRING, rating FLOAT, cover STRING)");
+                alasql("CREATE TABLE loans (id INT AUTO_INCREMENT, book_id INT, user_name STRING, due_date DATE)");
+
+                const booksData = [
+                    // Classics & Fiction
+                    { title: "The Great Gatsby", author: "F. Scott Fitzgerald", genre: "Classic", year: 1925, status: "Available", rating: 4.7, cover: "https://covers.openlibrary.org/b/isbn/9780743273565-L.jpg" },
+                    { title: "1984", author: "George Orwell", genre: "Dystopian", year: 1949, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/isbn/9780451524935-L.jpg" },
+                    { title: "To Kill a Mockingbird", author: "Harper Lee", genre: "Classic", year: 1960, status: "Borrowed", rating: 4.9, cover: "https://covers.openlibrary.org/b/isbn/9780061120084-L.jpg" },
+                    
+                    // DBMS Books
+                    { title: "Database System Concepts", author: "Silberschatz, Korth, Sudarshan", genre: "DBMS", year: 2019, status: "Available", rating: 4.8, cover: "https://m.media-amazon.com/images/I/81ibfF91J1L.jpg" },
+                    { title: "Fundamentals of Database Systems", author: "Elmasri & Navathe", genre: "DBMS", year: 2016, status: "Available", rating: 4.7, cover: "https://m.media-amazon.com/images/I/51wXk-jH8WL.jpg" },
+                    { title: "Database Management Systems", author: "Raghu Ramakrishnan", genre: "DBMS", year: 2002, status: "Available", rating: 4.6, cover: "https://m.media-amazon.com/images/I/51Q86u5F64L.jpg" },
+                    { title: "SQL Performance Explained", author: "Markus Winand", genre: "DBMS", year: 2012, status: "Available", rating: 4.9, cover: "https://m.media-amazon.com/images/I/51p4X7qLdSL.jpg" },
+                    { title: "Seven Databases in Seven Weeks", author: "Eric Redmond", genre: "DBMS", year: 2012, status: "Borrowed", rating: 4.5, cover: "https://covers.openlibrary.org/b/id/7946808-L.jpg" },
+                    { title: "High Performance MySQL", author: "Baron Schwartz", genre: "DBMS", year: 2012, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/7249117-L.jpg" },
+                    { title: "NoSQL Distilled", author: "Pramod J. Sadalage", genre: "DBMS", year: 2012, status: "Available", rating: 4.4, cover: "https://covers.openlibrary.org/b/id/7257913-L.jpg" },
+                    { title: "Learning SQL", author: "Alan Beaulieu", genre: "DBMS", year: 2020, status: "Available", rating: 4.6, cover: "https://covers.openlibrary.org/b/id/10554904-L.jpg" },
+                    { title: "MongoDB: The Definitive Guide", author: "Shannon Bradshaw", genre: "DBMS", year: 2019, status: "Available", rating: 4.7, cover: "https://covers.openlibrary.org/b/id/8759529-L.jpg" },
+                    { title: "PostgreSQL: Up and Running", author: "Regina Obe", genre: "DBMS", year: 2017, status: "Available", rating: 4.5, cover: "https://covers.openlibrary.org/b/id/8306566-L.jpg" },
+                    { title: "Designing Data-Intensive Applications", author: "Martin Kleppmann", genre: "DBMS", year: 2017, status: "Borrowed", rating: 4.9, cover: "https://covers.openlibrary.org/b/id/8254252-L.jpg" },
+
+                    // C Programming
+                    { title: "The C Programming Language", author: "Brian W. Kernighan", genre: "C Programming", year: 1988, status: "Available", rating: 4.9, cover: "https://covers.openlibrary.org/b/id/7307049-L.jpg" },
+                    { title: "C Programming: A Modern Approach", author: "K. N. King", genre: "C Programming", year: 2008, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/6987114-L.jpg" },
+                    { title: "Head First C", author: "David Griffiths", genre: "C Programming", year: 2012, status: "Available", rating: 4.6, cover: "https://covers.openlibrary.org/b/id/7027582-L.jpg" },
+                    { title: "C: The Complete Reference", author: "Herbert Schildt", genre: "C Programming", year: 2000, status: "Available", rating: 4.5, cover: "https://covers.openlibrary.org/b/id/1458021-L.jpg" },
+                    { title: "Expert C Programming", author: "Peter van der Linden", genre: "C Programming", year: 1994, status: "Available", rating: 4.7, cover: "https://covers.openlibrary.org/b/id/6520339-L.jpg" },
+                    { title: "Effective C", author: "Robert C. Seacord", genre: "C Programming", year: 2020, status: "Available", rating: 4.6, cover: "https://covers.openlibrary.org/b/id/10507205-L.jpg" },
+                    { title: "Let Us C", author: "Yashavant Kanetkar", genre: "C Programming", year: 2016, status: "Available", rating: 4.4, cover: "https://covers.openlibrary.org/b/id/8161350-L.jpg" },
+                    { title: "Programming in C", author: "Stephen G. Kochan", genre: "C Programming", year: 2014, status: "Available", rating: 4.5, cover: "https://covers.openlibrary.org/b/id/7990176-L.jpg" },
+                    { title: "C in a Nutshell", author: "Peter Prinz", genre: "C Programming", year: 2015, status: "Available", rating: 4.6, cover: "https://covers.openlibrary.org/b/id/8137397-L.jpg" },
+                    { title: "21st Century C", author: "Ben Klemens", genre: "C Programming", year: 2014, status: "Available", rating: 4.3, cover: "https://covers.openlibrary.org/b/id/7991950-L.jpg" },
+
+                    // Computer Science / Courses
+                    { title: "Introduction to Algorithms", author: "Cormen, Leiserson, Rivest", genre: "Algorithms", year: 2009, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/7161730-L.jpg" },
+                    { title: "Computer Networking: A Top-Down Approach", author: "Kurose & Ross", genre: "Networking", year: 2017, status: "Available", rating: 4.7, cover: "https://covers.openlibrary.org/b/id/8193897-L.jpg" },
+                    { title: "Operating System Concepts", author: "Silberschatz & Galvin", genre: "Operating Systems", year: 2018, status: "Available", rating: 4.6, cover: "https://covers.openlibrary.org/b/id/8193902-L.jpg" },
+                    { title: "Clean Code", author: "Robert C. Martin", genre: "Software Eng", year: 2008, status: "Borrowed", rating: 4.9, cover: "https://covers.openlibrary.org/b/id/7249767-L.jpg" },
+                    { title: "Design Patterns", author: "Erich Gamma et al.", genre: "Software Eng", year: 1994, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/8231362-L.jpg" },
+                    { title: "The Pragmatic Programmer", author: "Andrew Hunt", genre: "Software Eng", year: 1999, status: "Available", rating: 4.9, cover: "https://covers.openlibrary.org/b/id/7249419-L.jpg" },
+                    { title: "Computer Architecture: A Quantitative Approach", author: "Hennessy & Patterson", genre: "Architecture", year: 2017, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/8389659-L.jpg" },
+                    { title: "Artificial Intelligence: A Modern Approach", author: "Russell & Norvig", genre: "AI", year: 2020, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/10526012-L.jpg" },
+                    { title: "Deep Learning", author: "Ian Goodfellow", genre: "AI", year: 2016, status: "Available", rating: 4.7, cover: "https://covers.openlibrary.org/b/id/8243679-L.jpg" },
+                    { title: "Introduction to the Theory of Computation", author: "Michael Sipser", genre: "CS Theory", year: 2012, status: "Available", rating: 4.6, cover: "https://covers.openlibrary.org/b/id/7249266-L.jpg" },
+                    { title: "Compilers: Principles, Techniques, and Tools", author: "Aho, Lam, Sethi", genre: "Compilers", year: 2006, status: "Available", rating: 4.7, cover: "https://covers.openlibrary.org/b/id/6467027-L.jpg" },
+                    { title: "Modern Operating Systems", author: "Andrew S. Tanenbaum", genre: "Operating Systems", year: 2014, status: "Available", rating: 4.6, cover: "https://covers.openlibrary.org/b/id/7990595-L.jpg" },
+                    { title: "Computer Networks", author: "Andrew S. Tanenbaum", genre: "Networking", year: 2010, status: "Available", rating: 4.5, cover: "https://covers.openlibrary.org/b/id/7249272-L.jpg" },
+                    { title: "Data Structures and Algorithms in Java", author: "Robert Lafore", genre: "Java", year: 2002, status: "Available", rating: 4.5, cover: "https://covers.openlibrary.org/b/id/1458021-L.jpg" },
+                    { title: "Effective Java", author: "Joshua Bloch", genre: "Java", year: 2017, status: "Available", rating: 4.9, cover: "https://covers.openlibrary.org/b/id/8303035-L.jpg" },
+                    { title: "Java: The Complete Reference", author: "Herbert Schildt", genre: "Java", year: 2018, status: "Available", rating: 4.6, cover: "https://covers.openlibrary.org/b/id/8137397-L.jpg" },
+                    { title: "Python Crash Course", author: "Eric Matthes", genre: "Python", year: 2019, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/8389659-L.jpg" },
+                    { title: "Automate the Boring Stuff with Python", author: "Al Sweigart", genre: "Python", year: 2015, status: "Available", rating: 4.7, cover: "https://covers.openlibrary.org/b/id/7992015-L.jpg" },
+                    { title: "Fluent Python", author: "Luciano Ramalho", genre: "Python", year: 2015, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/7992100-L.jpg" },
+                    { title: "JavaScript: The Good Parts", author: "Douglas Crockford", genre: "Web Dev", year: 2008, status: "Available", rating: 4.5, cover: "https://covers.openlibrary.org/b/id/6469601-L.jpg" },
+                    { title: "Eloquent JavaScript", author: "Marijn Haverbeke", genre: "Web Dev", year: 2018, status: "Available", rating: 4.7, cover: "https://covers.openlibrary.org/b/id/8303035-L.jpg" },
+                    { title: "You Don't Know JS", author: "Kyle Simpson", genre: "Web Dev", year: 2015, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/7992015-L.jpg" },
+                    { title: "HTML and CSS: Design and Build Websites", author: "Jon Duckett", genre: "Web Dev", year: 2011, status: "Available", rating: 4.8, cover: "https://covers.openlibrary.org/b/id/7036662-L.jpg" }
+                ];
+
+                // Generate 50 more generic CS books to reach ~100 total
+                const topics = ["Data Science", "Machine Learning", "Cloud Computing", "Cyber Security", "Blockchain", "IoT", "Big Data", "DevOps"];
+                for(let i=1; i<=50; i++) {
+                    const topic = topics[Math.floor(Math.random() * topics.length)];
+                    booksData.push({
+                        title: `${topic} Concepts Vol. ${i}`,
+                        author: `Tech Author ${i}`,
+                        genre: topic,
+                        year: 2020 + Math.floor(Math.random() * 4),
+                        status: Math.random() > 0.8 ? "Borrowed" : "Available",
+                        rating: (3.5 + Math.random() * 1.5).toFixed(1),
+                        cover: `https://via.placeholder.com/300x450?text=${topic.replace(' ', '+')}+${i}`
+                    });
+                }
+
+                booksData.forEach(book => {
+                    alasql("INSERT INTO books VALUES ?", [book]);
+                });
+
+                // Insert mock loans
+                alasql("INSERT INTO loans (book_id, user_name, due_date) VALUES (3, 'John Doe', '2023-12-01')");
+                alasql("INSERT INTO loans (book_id, user_name, due_date) VALUES (7, 'Jane Smith', '2023-11-25')");
+            } catch (e) {
+                console.error("DB Init Error:", e);
+            }
+        }
+        
+        function resetDatabase() {
+            if(confirm("Are you sure you want to reset the database? All changes will be lost.")) {
+                initDB();
+                renderLibrary();
+                populateGenres();
+                showToast("Database reset to initial state.", "info");
+                // Clear any displayed query results
+                document.getElementById('query-results-container').classList.add('hidden');
+            }
+        }
+
+        // App State
+        let currentTab = 'library';
+
+        // Initialization
+        window.addEventListener('DOMContentLoaded', () => {
+            // Event Listeners
+            document.getElementById('search-input').addEventListener('input', renderLibrary);
+            document.getElementById('genre-filter').addEventListener('change', renderLibrary);
+        });
+
+        // Tab Switching
+        function switchTab(tab) {
+            currentTab = tab;
+            if (tab === 'library') {
+                document.getElementById('library-view').classList.remove('hidden');
+                document.getElementById('sql-view').classList.add('hidden');
+                
+                document.getElementById('nav-library').classList.add('bg-indigo-800', 'border', 'border-indigo-500');
+                document.getElementById('nav-sql').classList.remove('bg-indigo-800', 'border', 'border-indigo-500');
+                
+                // Refresh library view in case SQL changed data
+                renderLibrary();
+            } else {
+                document.getElementById('library-view').classList.add('hidden');
+                document.getElementById('sql-view').classList.remove('hidden');
+                
+                document.getElementById('nav-sql').classList.add('bg-indigo-800', 'border', 'border-indigo-500');
+                document.getElementById('nav-library').classList.remove('bg-indigo-800', 'border', 'border-indigo-500');
+            }
+        }
+
+        // Library Logic
+        function populateGenres() {
+            const genres = alasql("SELECT DISTINCT genre FROM books ORDER BY genre ASC");
+            const select = document.getElementById('genre-filter');
+            genres.forEach(g => {
+                const option = document.createElement('option');
+                option.value = g.genre;
+                option.textContent = g.genre;
+                select.appendChild(option);
+            });
+        }
+
+        function renderLibrary() {
+            const searchTerm = document.getElementById('search-input').value.toLowerCase();
+            const genreFilter = document.getElementById('genre-filter').value;
+
+            let query = "SELECT * FROM books WHERE (LOWER(title) LIKE ? OR LOWER(author) LIKE ?)";
+            let params = ['%' + searchTerm + '%', '%' + searchTerm + '%'];
+
+            if (genreFilter) {
+                query += " AND genre = ?";
+                params.push(genreFilter);
+            }
+            
+            query += " ORDER BY title ASC";
+
+            const books = alasql(query, params);
+            
+            document.getElementById('total-books-count').textContent = books.length;
+            
+            const grid = document.getElementById('books-grid');
+            grid.innerHTML = '';
+
+            if (books.length === 0) {
+                grid.innerHTML = `
+                    <div class="col-span-full text-center py-12">
+                        <i class="fas fa-book-open text-gray-300 text-6xl mb-4"></i>
+                        <h3 class="text-xl font-medium text-gray-500">No books found</h3>
+                        <p class="text-gray-400">Try adjusting your search filters.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            books.forEach(book => {
+                const card = document.createElement('div');
+                card.className = "bg-white rounded-xl shadow-md hover:shadow-lg transition overflow-hidden border border-gray-100 flex flex-col h-full";
+                
+                const statusColor = book.status === 'Available' ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-800';
+                const statusIcon = book.status === 'Available' ? 'fa-check-circle' : 'fa-clock';
+                
+                const actionButton = book.status === 'Available' 
+                    ? `<button onclick="borrowBook(${book.id})" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded-md transition text-sm font-medium">Borrow</button>`
+                    : `<button onclick="returnBook(${book.id})" class="flex-1 bg-gray-600 hover:bg-gray-700 text-white py-2 rounded-md transition text-sm font-medium">Return</button>`;
+
+                card.innerHTML = `
+                    <div class="h-72 bg-gray-200 relative overflow-hidden group">
+                        <img src="${book.cover}" alt="${book.title}" 
+                             onerror="this.src='https://via.placeholder.com/300x450?text=No+Cover'"
+                             class="w-full h-full object-cover group-hover:scale-105 transition duration-500">
+                        <div class="absolute top-2 right-2">
+                             <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${statusColor} shadow-sm backdrop-blur-md bg-opacity-90">
+                                <i class="fas ${statusIcon} mr-1"></i> ${book.status}
+                            </span>
+                        </div>
+                    </div>
+                    <div class="p-5 flex-grow flex flex-col">
+                        <div class="flex justify-between items-start mb-2">
+                            <h3 class="text-lg font-bold text-gray-900 leading-tight line-clamp-2" title="${book.title}">${book.title}</h3>
+                            <span class="flex items-center text-yellow-400 text-sm font-bold bg-yellow-50 px-1.5 py-0.5 rounded ml-2">
+                                <i class="fas fa-star mr-1"></i>${book.rating}
+                            </span>
+                        </div>
+                        <p class="text-gray-600 text-sm mb-1"><i class="fas fa-user-edit text-gray-400 w-5"></i> ${book.author}</p>
+                        <p class="text-gray-500 text-sm mb-4"><i class="fas fa-bookmark text-gray-400 w-5"></i> ${book.genre} (${book.year})</p>
+                        
+                        <div class="mt-auto pt-4 border-t border-gray-100 flex gap-2">
+                            ${actionButton}
+                        </div>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        // Toast Logic
+        function showToast(message, type = 'success') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            
+            let icon = '';
+            let title = '';
+            
+            if (type === 'success') {
+                icon = '<i class="fas fa-check-circle text-green-500 text-xl mr-3"></i>';
+                title = 'Success';
+            } else if (type === 'error') {
+                icon = '<i class="fas fa-times-circle text-red-500 text-xl mr-3"></i>';
+                title = 'Error';
+            } else {
+                icon = '<i class="fas fa-info-circle text-blue-500 text-xl mr-3"></i>';
+                title = 'Info';
+            }
+            
+            toast.className = `toast ${type}`;
+            toast.innerHTML = `
+                <div class="flex items-center">
+                    ${icon}
+                    <div>
+                        <h4 class="font-bold text-gray-900 text-sm">${title}</h4>
+                        <p class="text-gray-600 text-sm">${message}</p>
+                    </div>
+                </div>
+                <button onclick="this.parentElement.parentElement.remove()" class="text-gray-400 hover:text-gray-600 ml-4">
+                    <i class="fas fa-times"></i>
+                </button>
+            `;
+            
+            container.appendChild(toast);
+            
+            // Auto remove after 3 seconds
+            setTimeout(() => {
+                toast.classList.add('hiding');
+                toast.addEventListener('transitionend', () => {
+                    if (toast.parentElement) toast.remove();
+                });
+            }, 3000);
+        }
+
+        // Actions
+        function borrowBook(id) {
+            try {
+                alasql("UPDATE books SET status = 'Borrowed' WHERE id = ?", [id]);
+                const today = new Date().toISOString().split('T')[0];
+                alasql("INSERT INTO loans (book_id, user_name, due_date) VALUES (?, 'Current User', ?)", [id, today]);
+                
+                renderLibrary();
+                showToast('Book borrowed successfully!', 'success');
+            } catch (e) {
+                console.error(e);
+                showToast('Error borrowing book', 'error');
+            }
+        }
+
+        function returnBook(id) {
+            try {
+                alasql("UPDATE books SET status = 'Available' WHERE id = ?", [id]);
+                renderLibrary();
+                showToast('Book returned successfully!', 'info');
+            } catch (e) {
+                console.error(e);
+                showToast('Error returning book', 'error');
+            }
+        }
+
+        // SQL Console Logic
+        function setQuery(q) {
+            document.getElementById('sql-query').value = q;
+        }
+
+        function runQuery() {
+            const sql = document.getElementById('sql-query').value;
+            const errorDiv = document.getElementById('query-error');
+            const resultsContainer = document.getElementById('query-results-container');
+            const tableHead = document.getElementById('results-head');
+            const tableBody = document.getElementById('results-body');
+            const errorMsg = document.getElementById('error-message');
+            const countSpan = document.getElementById('result-count');
+
+            errorDiv.classList.add('hidden');
+            resultsContainer.classList.add('hidden');
+            
+            try {
+                // Allow multiple statements, but usually alasql returns array of results if multiple
+                const res = alasql(sql);
+                
+                // If it's a modification query (UPDATE, INSERT), res might be a number (rows affected) or 1
+                if (typeof res === 'number' || res === 1 || res === 0) {
+                     resultsContainer.classList.remove('hidden');
+                     tableHead.innerHTML = '<tr><th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Result</th></tr>';
+                     tableBody.innerHTML = `<tr><td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Query executed successfully. Rows affected: ${res}</td></tr>`;
+                     countSpan.textContent = "Status";
+                     return;
+                }
+
+                // If array
+                if (Array.isArray(res)) {
+                    resultsContainer.classList.remove('hidden');
+                    countSpan.textContent = `${res.length} rows`;
+
+                    if (res.length === 0) {
+                         tableHead.innerHTML = '<tr><th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Message</th></tr>';
+                         tableBody.innerHTML = '<tr><td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">No results found</td></tr>';
+                         return;
+                    }
+
+                    // Generate Headers
+                    const keys = Object.keys(res[0]);
+                    let headerHTML = '<tr>';
+                    keys.forEach(k => {
+                        headerHTML += `<th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider bg-gray-100 sticky top-0">${k}</th>`;
+                    });
+                    headerHTML += '</tr>';
+                    tableHead.innerHTML = headerHTML;
+
+                    // Generate Rows
+                    let bodyHTML = '';
+                    res.forEach((row, idx) => {
+                        bodyHTML += `<tr class="${idx % 2 === 0 ? 'bg-white' : 'bg-gray-50'} hover:bg-indigo-50 transition-colors">`;
+                        keys.forEach(k => {
+                            let val = row[k];
+                            if (val === null) val = 'NULL';
+                            bodyHTML += `<td class="px-6 py-4 whitespace-nowrap text-sm text-gray-600 border-b border-gray-100">${val}</td>`;
+                        });
+                        bodyHTML += '</tr>';
+                    });
+                    tableBody.innerHTML = bodyHTML;
+                }
+
+            } catch (err) {
+                errorDiv.classList.remove('hidden');
+                errorMsg.textContent = err.message || "Invalid SQL syntax";
+            }
+        }
+    </script>
+</body>
+</html>
